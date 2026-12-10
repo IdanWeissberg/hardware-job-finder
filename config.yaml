@@ -4,11 +4,13 @@
 # ============================================================
 
 # ---------- Filter mode ----------
-# student_only         -> send EVERY student/intern role at the monitored
-#                         companies (recommended: they're all chip/tech firms).
-# hardware_and_student -> stricter: must match a hardware keyword too.
+# hardware_and_student -> a job must be a student/intern role AND match a
+#                         hardware keyword. Keeps out the pure-software student
+#                         roles (SW Dev Intern, Applied Scientist, Data Engineer)
+#                         that the chip companies also post.
+# student_only         -> every student/intern role, any field (noisier).
 filter:
-  mode: student_only
+  mode: hardware_and_student
 
 # ---------- Keyword filters ----------
 # In student_only mode only the `student` list is used to decide relevance.
@@ -50,6 +52,16 @@ keywords:
     - modeling
     - validation
     - emulation
+    - verification
+    - "signal integrity"
+    - "power integrity"
+    - "si/pi"
+    - packaging
+    - electrical
+    - "virtual platform"
+    - "post silicon"
+    - "bring-up"
+    - "student programs"
     - ×—×•×ž×¨×”
 
   student:
@@ -122,6 +134,7 @@ companies:
   - name: "Mobileye"
     enabled: true
     ats: lever
+    location_filter: "Israel"   # company posts abroad too - keep IL only
     company: "mobileye"
     eu: true    # Mobileye uses the EU Lever instance (jobs.eu.lever.co)
 
@@ -186,6 +199,7 @@ companies:
   - name: "Samsung Semiconductor"
     enabled: true
     ats: comeet
+    location_filter: "Israel"   # company posts abroad too - keep IL only
     slug: "samsung"
     uid: "D4.005"
     token: "4D518291CFE13540135413544D518291CFE"
@@ -300,6 +314,7 @@ companies:
   - name: "Camtek"
     enabled: true
     ats: comeet
+    location_filter: "Israel"   # company posts abroad too - keep IL only
     slug: "camtek"
     uid: "F4.00D"
     token: "4FD18F122EB00EF7EF722EB13F418F1"
@@ -329,6 +344,7 @@ companies:
   - name: "Next Silicon"
     enabled: true
     ats: comeet
+    location_filter: "Israel"   # company posts abroad too - keep IL only
     slug: "nextsilicon"
     uid: "18.007"
     token: "817308A2873102E1845308A308A40B8308A205C"
@@ -354,11 +370,13 @@ companies:
   - name: "Vayyar"
     enabled: true
     ats: workable
+    location_filter: "Israel"   # company posts abroad too - keep IL only
     slug: "vayyar"
 
   - name: "Wiliot"
     enabled: true
     ats: comeet
+    location_filter: "Israel"   # company posts abroad too - keep IL only
     slug: "wiliot"
     uid: "F6.003"
     token: "6F329B2DE6379829B229B2037983E8B3E8B"
@@ -388,6 +406,7 @@ companies:
   - name: "Proteantecs"
     enabled: true
     ats: comeet
+    location_filter: "Israel"   # company posts abroad too - keep IL only
     slug: "proteantecs"
     uid: "D5.00E"
     token: "5DE23340029121D562912029122334"
@@ -401,6 +420,7 @@ companies:
   - name: "Xsight Labs"
     enabled: true
     ats: comeet
+    location_filter: "Israel"   # company posts abroad too - keep IL only
     slug: "xsightlabs"
     uid: "46.00C"
     token: "64C25C864C12E41930326064C25C801930"
@@ -408,6 +428,7 @@ companies:
   - name: "Sony Semiconductor Israel (Altair)"
     enabled: true
     ats: comeet
+    location_filter: "Israel"   # company posts abroad too - keep IL only
     slug: "altair-semi"
     uid: "88.003"
     token: "88333123B95110644188833B9519894C9B4418"
@@ -433,6 +454,7 @@ companies:
   - name: "Nuvoton"
     enabled: true
     ats: comeet
+    location_filter: "Israel"   # company posts abroad too - keep IL only
     slug: "nuvoton"
     uid: "51.00F"
     token: "15F57C6DB15FAF8C5757CAF841D6DB"
@@ -480,6 +502,7 @@ companies:
   - name: "DustPhotonics"
     enabled: true
     ats: comeet
+    location_filter: "Israel"   # company posts abroad too - keep IL only
     slug: "dustphotonics"
     uid: "05.00B"
     token: "50B1937234D0234D0F211E422D6350B"

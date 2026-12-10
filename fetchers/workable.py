@@ -19,6 +19,7 @@ PAGE_SIZE = 100
 def fetch_workable(company_cfg: dict[str, Any]) -> list[dict]:
     name = company_cfg["name"]
     slug = company_cfg["slug"]
+    location_filter = company_cfg.get("location_filter", "")
 
     api_url = f"https://apply.workable.com/api/v3/accounts/{slug}/jobs"
     payload = {
@@ -51,6 +52,14 @@ def fetch_workable(company_cfg: dict[str, Any]) -> list[dict]:
             loc_str = f"{city}, {country}".strip(", ")
         else:
             loc_str = str(loc)
+
+        # Workable gives a structured country, so filter on that rather than on
+        # the display string (Israeli cities often omit the country entirely).
+        if location_filter:
+            want = location_filter.lower()
+            country_l = str(country).lower() if isinstance(loc, dict) else ""
+            if want not in country_l and want not in loc_str.lower() and country_l not in ("il",):
+                continue
 
         shortcode = j.get("shortcode", "")
         job_url = f"https://apply.workable.com/{slug}/j/{shortcode}/" if shortcode else ""
