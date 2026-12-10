@@ -2,18 +2,12 @@ name: Hardware Job Monitor
 
 on:
   # These cron slots only START the monitor; they do NOT set the cadence.
-  # GitHub drops most scheduled triggers on shared runners (measured on this
-  # repo: ~4 runs/day out of 34). So the job itself stays alive and rescans
-  # every 30 minutes (see the loop in "Run monitor (normal)"). The many slots
-  # below are a safety net: whenever a loop ends or is cancelled, the next
-  # trigger restarts one, usually within a few hours.
-  # Cron is UTC; Israel is UTC+3 (IDT) in summer, UTC+2 (IST) in winter.
-  # 04:00-20:30 UTC = 07:00-23:30 summer / 06:00-22:30 winter, so both seasons
-  # get a 07:00 Israel start for the morning digest. Overnight finds stay silent
-  # via the quiet-hours logic in main.py and go out in the 07:00 digest.
+  # Measured on this repo: GitHub fires ~4-6 of the 34 daily slots, at irregular
+  # times (observed gaps of 8.5h and 11h). The cadence comes from the scan loop
+  # inside the job, and three chained shifts cover ~16.5h per trigger.
+  # Cron is UTC; Israel is UTC+3 (IDT) summer, UTC+2 (IST) winter.
   schedule:
     - cron: "0,30 4-20 * * *"
-  # Allow manual triggering from GitHub Actions UI
   workflow_dispatch:
     inputs:
       init:
@@ -22,29 +16,40 @@ on:
         type: boolean
         default: false
       test_notify:
-        description: "Send a test WhatsApp notification"
+        description: "Send a test notification"
         required: false
         type: boolean
         default: false
 
 concurrency:
-  # Only one monitor alive at a time. A new trigger replaces the running loop
-  # instead of two jobs fighting over pushing the state file.
+  # One monitor alive at a time; a new trigger replaces the running chain.
   group: job-monitor
   cancel-in-progress: true
 
+# Secrets are declared once here instead of being repeated in every job.
+env:
+  WHATSAPP_PROVIDER:  ${{ secrets.WHATSAPP_PROVIDER }}
+  TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+  TELEGRAM_CHAT_ID:   ${{ secrets.TELEGRAM_CHAT_ID }}
+  GOOGLE_API_KEY:     ${{ secrets.GOOGLE_API_KEY }}
+  GOOGLE_CSE_ID:      ${{ secrets.GOOGLE_CSE_ID }}
+  CALLMEBOT_PHONE:    ${{ secrets.CALLMEBOT_PHONE }}
+  CALLMEBOT_API_KEY:  ${{ secrets.CALLMEBOT_API_KEY }}
+  TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
+  TWILIO_AUTH_TOKEN:  ${{ secrets.TWILIO_AUTH_TOKEN }}
+  TWILIO_FROM:        ${{ secrets.TWILIO_FROM }}
+  TWILIO_TO:          ${{ secrets.TWILIO_TO }}
+
 jobs:
-  monitor:
+  shift-1:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     permissions:
-      contents: write   # needed to commit state files back to the repo
-
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          # Fetch with a token that allows pushing back
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Python
@@ -58,61 +63,39 @@ jobs:
 
       - name: Run monitor (init mode)
         if: ${{ github.event.inputs.init == 'true' }}
-        env:
-          CALLMEBOT_PHONE:   ${{ secrets.CALLMEBOT_PHONE }}
-          CALLMEBOT_API_KEY: ${{ secrets.CALLMEBOT_API_KEY }}
-          WHATSAPP_PROVIDER: ${{ secrets.WHATSAPP_PROVIDER }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID:   ${{ secrets.TELEGRAM_CHAT_ID }}
-          GOOGLE_API_KEY:     ${{ secrets.GOOGLE_API_KEY }}
-          GOOGLE_CSE_ID:      ${{ secrets.GOOGLE_CSE_ID }}
-          TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
-          TWILIO_AUTH_TOKEN:  ${{ secrets.TWILIO_AUTH_TOKEN }}
-          TWILIO_FROM:        ${{ secrets.TWILIO_FROM }}
-          TWILIO_TO:          ${{ secrets.TWILIO_TO }}
         run: python main.py --init
 
       - name: Run monitor (test notify)
         if: ${{ github.event.inputs.test_notify == 'true' }}
-        env:
-          CALLMEBOT_PHONE:   ${{ secrets.CALLMEBOT_PHONE }}
-          CALLMEBOT_API_KEY: ${{ secrets.CALLMEBOT_API_KEY }}
-          WHATSAPP_PROVIDER: ${{ secrets.WHATSAPP_PROVIDER }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID:   ${{ secrets.TELEGRAM_CHAT_ID }}
-          GOOGLE_API_KEY:     ${{ secrets.GOOGLE_API_KEY }}
-          GOOGLE_CSE_ID:      ${{ secrets.GOOGLE_CSE_ID }}
-          TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
-          TWILIO_AUTH_TOKEN:  ${{ secrets.TWILIO_AUTH_TOKEN }}
-          TWILIO_FROM:        ${{ secrets.TWILIO_FROM }}
-          TWILIO_TO:          ${{ secrets.TWILIO_TO }}
         run: python main.py --test-notify
 
-      - name: Run monitor (normal)
-        if: ${{ github.event.inputs.init != 'true' && github.event.inputs.test_notify != 'true' }}
-        env:
-          CALLMEBOT_PHONE:   ${{ secrets.CALLMEBOT_PHONE }}
-          CALLMEBOT_API_KEY: ${{ secrets.CALLMEBOT_API_KEY }}
-          WHATSAPP_PROVIDER: ${{ secrets.WHATSAPP_PROVIDER }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID:   ${{ secrets.TELEGRAM_CHAT_ID }}
-          GOOGLE_API_KEY:     ${{ secrets.GOOGLE_API_KEY }}
-          GOOGLE_CSE_ID:      ${{ secrets.GOOGLE_CSE_ID }}
-          TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
-          TWILIO_AUTH_TOKEN:  ${{ secrets.TWILIO_AUTH_TOKEN }}
-          TWILIO_FROM:        ${{ secrets.TWILIO_FROM }}
-          TWILIO_TO:          ${{ secrets.TWILIO_TO }}
+      - name: Commit state (init / test only)
+        if: ${{ github.event.inputs.init == 'true' || github.event.inputs.test_notify == 'true' }}
         run: |
-          # GitHub's scheduler drops most cron triggers on shared runners
-          # (measured: ~4 runs/day instead of 34). So we stop relying on it for
-          # cadence: this single job stays alive and scans every 30 minutes by
-          # itself, committing state after each pass so nothing is lost if the
-          # runner is cancelled. Free because the repo is public.
           set +e
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          INTERVAL=1800            # 30 minutes
-          END=$(( $(date +%s) + 330*60 ))   # stop ~5.5h in, under the 6h job cap
+          git add seen_jobs.json pending_notifications.json
+          if ! git diff --cached --quiet ; then
+            git commit -m "chore: update job state [skip ci]"
+            git pull --rebase --autostash origin main
+            git push
+          fi
+          exit 0
+
+      - name: Scan loop (shift 1)
+        if: ${{ github.event.inputs.init != 'true' && github.event.inputs.test_notify != 'true' }}
+        run: |
+          # GitHub fires only ~4-6 of the 34 daily cron slots, at irregular times,
+          # so cron cannot provide the cadence. This shift stays alive and rescans
+          # every 30 min, committing state after each pass so nothing is lost if
+          # the runner is cancelled. Three shifts are chained (see jobs below) to
+          # cover ~16.5h per trigger and close the gaps between triggers.
+          set +e
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          INTERVAL=1800
+          END=$(( $(date +%s) + 330*60 ))
           PASS=0
           while : ; do
             PASS=$((PASS+1))
@@ -127,24 +110,116 @@ jobs:
             echo "::endgroup::"
             NOW=$(date +%s)
             if [ $(( END - NOW )) -lt $INTERVAL ] ; then
-              echo "budget spent after $PASS pass(es); exiting so the next trigger starts a fresh loop"
+              echo "shift complete after $PASS pass(es)"
               break
             fi
             sleep $INTERVAL
           done
 
-      - name: Commit state files
-        if: always()
+  shift-2:
+    needs: shift-1
+    if: ${{ github.event.inputs.init != 'true' && github.event.inputs.test_notify != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Scan loop (shift 2)
         run: |
-          # Safety net for the init / test-notify paths; the normal loop already
-          # commits after every pass. Must never fail the job.
+          # GitHub fires only ~4-6 of the 34 daily cron slots, at irregular times,
+          # so cron cannot provide the cadence. This shift stays alive and rescans
+          # every 30 min, committing state after each pass so nothing is lost if
+          # the runner is cancelled. Three shifts are chained (see jobs below) to
+          # cover ~16.5h per trigger and close the gaps between triggers.
           set +e
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add seen_jobs.json pending_notifications.json
-          if ! git diff --cached --quiet ; then
-            git commit -m "chore: update job state [skip ci]"
-            git pull --rebase --autostash origin main
-            git push
-          fi
-          exit 0
+          INTERVAL=1800
+          END=$(( $(date +%s) + 330*60 ))
+          PASS=0
+          while : ; do
+            PASS=$((PASS+1))
+            echo "::group::scan pass $PASS ($(date -u +%H:%M:%SZ))"
+            python main.py
+            git add seen_jobs.json pending_notifications.json
+            if ! git diff --cached --quiet ; then
+              git commit -m "chore: update job state [skip ci]"
+              git pull --rebase --autostash origin main
+              git push
+            fi
+            echo "::endgroup::"
+            NOW=$(date +%s)
+            if [ $(( END - NOW )) -lt $INTERVAL ] ; then
+              echo "shift complete after $PASS pass(es)"
+              break
+            fi
+            sleep $INTERVAL
+          done
+
+  shift-3:
+    needs: shift-2
+    if: ${{ github.event.inputs.init != 'true' && github.event.inputs.test_notify != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Scan loop (shift 3)
+        run: |
+          # GitHub fires only ~4-6 of the 34 daily cron slots, at irregular times,
+          # so cron cannot provide the cadence. This shift stays alive and rescans
+          # every 30 min, committing state after each pass so nothing is lost if
+          # the runner is cancelled. Three shifts are chained (see jobs below) to
+          # cover ~16.5h per trigger and close the gaps between triggers.
+          set +e
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          INTERVAL=1800
+          END=$(( $(date +%s) + 330*60 ))
+          PASS=0
+          while : ; do
+            PASS=$((PASS+1))
+            echo "::group::scan pass $PASS ($(date -u +%H:%M:%SZ))"
+            python main.py
+            git add seen_jobs.json pending_notifications.json
+            if ! git diff --cached --quiet ; then
+              git commit -m "chore: update job state [skip ci]"
+              git pull --rebase --autostash origin main
+              git push
+            fi
+            echo "::endgroup::"
+            NOW=$(date +%s)
+            if [ $(( END - NOW )) -lt $INTERVAL ] ; then
+              echo "shift complete after $PASS pass(es)"
+              break
+            fi
+            sleep $INTERVAL
+          done
