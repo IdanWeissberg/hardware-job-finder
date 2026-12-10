@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 import urllib.parse
 
 import requests
@@ -127,10 +128,23 @@ def _format_jobs_telegram(jobs: list[dict], max_jobs: int = 20) -> str:
     return msg
 
 
-TELEGRAM_BATCH = 15  # jobs per message, keeps each well under the 4096-char limit
+# Telegram hard-rejects anything over 4096 characters, so a long digest has to be
+# split or jobs would be lost. Measured ~158 chars per job, i.e. ~24 jobs fit in
+# one message. We pack by actual length rather than a fixed job count, so normal
+# runs and ordinary morning digests arrive as a SINGLE message and a split only
+# happens when the text genuinely cannot fit.
+TELEGRAM_HARD_LIMIT = 4096
+TELEGRAM_SAFE_LIMIT = 3900          # leaves room for the header
+TELEGRAM_HEADER_BUDGET = 140
 
 
-def _post_telegram(token: str, chat_id: str, text: str) -> bool:
+def _post_telegram(token: str, chat_id: str, text: str, attempts: int = 3) -> bool:
+    """Send one message, retrying transient failures.
+
+    Without this, a single hiccup made send_whatsapp() report failure, which
+    pushes the WHOLE digest back onto the pending queue and re-sends every job
+    on the next run - i.e. duplicate alerts.
+    """
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     payload = {
         "chat_id": chat_id,
@@ -138,15 +152,43 @@ def _post_telegram(token: str, chat_id: str, text: str) -> bool:
         "parse_mode": "HTML",
         "disable_web_page_preview": True,
     }
-    try:
-        resp = requests.post(url, json=payload, timeout=15)
-        if resp.status_code == 200 and resp.json().get("ok"):
-            return True
-        log.warning("Telegram returned: %s — %s", resp.status_code, redact(resp.text[:200]))
-        return False
-    except Exception as exc:
-        log.error("Telegram request failed: %s", redact(exc))
-        return False
+    for attempt in range(1, attempts + 1):
+        try:
+            resp = requests.post(url, json=payload, timeout=20)
+            if resp.status_code == 200 and resp.json().get("ok"):
+                return True
+            if resp.status_code == 429:  # rate limited - obey Telegram's delay
+                wait = 3
+                try:
+                    wait = int(resp.json().get("parameters", {}).get("retry_after", 3))
+                except Exception:
+                    pass
+                time.sleep(min(wait, 30))
+                continue
+            log.warning("Telegram returned: %s — %s", resp.status_code, redact(resp.text[:200]))
+        except Exception as exc:
+            log.error("Telegram request failed (attempt %d): %s", attempt, redact(exc))
+        if attempt < attempts:
+            time.sleep(2 * attempt)
+    return False
+
+
+def _pack_batches(jobs: list[dict]) -> list[list[dict]]:
+    """Group jobs into the fewest messages that fit Telegram's size limit."""
+    budget = TELEGRAM_SAFE_LIMIT - TELEGRAM_HEADER_BUDGET
+    batches: list[list[dict]] = []
+    cur: list[dict] = []
+    cur_len = 0
+    for j in jobs:
+        piece = len(_format_jobs_telegram([j], max_jobs=1)) + 2  # + separator
+        if cur and cur_len + piece > budget:
+            batches.append(cur)
+            cur, cur_len = [], 0
+        cur.append(j)
+        cur_len += piece
+    if cur:
+        batches.append(cur)
+    return batches or [[]]
 
 
 def _send_telegram(jobs: list[dict], max_jobs: int = 20) -> bool:
@@ -161,8 +203,7 @@ def _send_telegram(jobs: list[dict], max_jobs: int = 20) -> bool:
         return False
 
     total = len(jobs)
-    # Split into batches so a large digest is never truncated / lost.
-    batches = [jobs[i:i + TELEGRAM_BATCH] for i in range(0, total, TELEGRAM_BATCH)]
+    batches = _pack_batches(jobs)
     all_ok = True
     for idx, batch in enumerate(batches, 1):
         part = f" ({idx}/{len(batches)})" if len(batches) > 1 else ""
@@ -170,7 +211,9 @@ def _send_telegram(jobs: list[dict], max_jobs: int = 20) -> bool:
             f"🚨 <b>{total} משרת סטודנט/התמחות חדשה{'ות' if total > 1 else ''}"
             f"{part}</b>\n\n"
         )
-        text = header + _format_jobs_telegram(batch, max_jobs=TELEGRAM_BATCH)
+        text = header + _format_jobs_telegram(batch, max_jobs=len(batch))
+        if len(text) > TELEGRAM_HARD_LIMIT:      # belt and braces
+            text = text[:TELEGRAM_HARD_LIMIT - 20] + chr(10) + "..."
         for cid in chat_ids:
             # One recipient failing must not stop delivery to the others.
             if not _post_telegram(token, cid, text):
